@@ -211,6 +211,8 @@ object VaultCryptoManager {
                     put("profileTag", t.profileTag)
                     put("familyMember", t.familyMember)
                     put("tripName", t.tripName)
+                    put("tags", t.tags)
+                    put("reimbursementStatus", t.reimbursementStatus)
                 })
             }
             root.put("transactions", txArr)
@@ -560,6 +562,99 @@ object VaultCryptoManager {
                 })
             }
             root.put("documentVault", docArr)
+
+            // Utility Services
+            val utilArr = JSONArray()
+            db.utilityServiceDao().getAllOnce().forEach { u ->
+                utilArr.put(JSONObject().apply {
+                    put("id", u.id)
+                    put("name", u.name)
+                    put("serviceType", u.serviceType)
+                    put("unitLabel", u.unitLabel)
+                    put("ratePerUnit", u.ratePerUnit)
+                    put("monthlyRate", u.monthlyRate)
+                    put("defaultDailyQty", u.defaultDailyQty)
+                    put("isActive", u.isActive)
+                    put("notes", u.notes)
+                })
+            }
+            root.put("utilityServices", utilArr)
+
+            // Utility Attendance
+            val utilAttArr = JSONArray()
+            db.utilityAttendanceDao().getAllOnce().forEach { a ->
+                utilAttArr.put(JSONObject().apply {
+                    put("id", a.id)
+                    put("serviceId", a.serviceId)
+                    put("dateKey", a.dateKey)
+                    put("monthKey", a.monthKey)
+                    put("quantity", a.quantity)
+                    put("note", a.note)
+                })
+            }
+            root.put("utilityAttendance", utilAttArr)
+
+            // Sinking Funds
+            val sinkArr = JSONArray()
+            db.sinkingFundDao().getAllOnce().forEach { s ->
+                sinkArr.put(JSONObject().apply {
+                    put("id", s.id)
+                    put("name", s.name)
+                    put("category", s.category)
+                    put("targetAmount", s.targetAmount)
+                    put("savedAmount", s.savedAmount)
+                    put("targetMonthYear", s.targetMonthYear)
+                    put("notes", s.notes)
+                })
+            }
+            root.put("sinkingFunds", sinkArr)
+
+            // Member Spend Limits
+            val mlimArr = JSONArray()
+            db.memberSpendLimitDao().getAllOnce().forEach { m ->
+                mlimArr.put(JSONObject().apply {
+                    put("memberName", m.memberName)
+                    put("monthlyLimit", m.monthlyLimit)
+                })
+            }
+            root.put("memberSpendLimits", mlimArr)
+
+            // Custom Categories
+            val catArr = JSONArray()
+            db.customCategoryDao().getAllOnce().forEach { c ->
+                catArr.put(JSONObject().apply {
+                    put("name", c.name)
+                    put("colorArgb", c.colorArgb)
+                    put("isHidden", c.isHidden)
+                    put("isCustom", c.isCustom)
+                    put("sortOrder", c.sortOrder)
+                })
+            }
+            root.put("customCategories", catArr)
+
+            // Bank Lockers
+            val lockerArr = JSONArray()
+            db.bankLockerDao().getAllOnce().forEach { l ->
+                lockerArr.put(JSONObject().apply {
+                    put("id", l.id)
+                    put("bankName", l.bankName)
+                    put("branchName", l.branchName)
+                    put("lockerNumber", l.lockerNumber)
+                    put("lockerSize", l.lockerSize)
+                    put("annualRent", l.annualRent)
+                    put("nextRentDueMillis", l.nextRentDueMillis)
+                    put("securityDepositFd", l.securityDepositFd)
+                    put("keyNumber", l.keyNumber)
+                    put("holders", l.holders)
+                    put("nomineeName", l.nomineeName)
+                    put("nomineeRelation", l.nomineeRelation)
+                    put("contentsSummary", l.contentsSummary)
+                    put("lastVisitedMillis", l.lastVisitedMillis)
+                    put("attachmentKey", embedAttachment(l.attachmentPath) ?: JSONObject.NULL)
+                    put("notes", l.notes)
+                })
+            }
+            root.put("bankLockers", lockerArr)
             root.put("attachments", attachmentMap)
 
             encryptAes256Gcm(root.toString().toByteArray(Charsets.UTF_8), password)
@@ -643,6 +738,12 @@ object VaultCryptoManager {
         db.capitalGainDividendDao().deleteAll()
         db.maintenanceLogDao().deleteAll()
         db.documentVaultDao().deleteAll()
+        db.utilityServiceDao().deleteAll()
+        db.utilityAttendanceDao().deleteAll()
+        db.sinkingFundDao().deleteAll()
+        db.memberSpendLimitDao().deleteAll()
+        db.customCategoryDao().deleteAll()
+        db.bankLockerDao().deleteAll()
 
         var restoredRecords = 0
 
@@ -690,7 +791,9 @@ object VaultCryptoManager {
                         referenceId = o.optString("referenceId", ""),
                         profileTag = o.optString("profileTag", "Personal"),
                         familyMember = o.optString("familyMember", "Self"),
-                        tripName = o.optString("tripName", "")
+                        tripName = o.optString("tripName", ""),
+                        tags = o.optString("tags", ""),
+                        reimbursementStatus = o.optString("reimbursementStatus", "NONE")
                     )
                 )
                 restoredRecords++
@@ -1086,6 +1189,123 @@ object VaultCryptoManager {
                         referenceNumber = o.optString("referenceNumber", ""),
                         purchaseDateMillis = o.optLong("purchaseDateMillis", System.currentTimeMillis()),
                         expiryDateMillis = o.optLong("expiryDateMillis", 0L),
+                        attachmentPath = restoreAttachment(o.optString("attachmentKey", "").takeIf { it.isNotBlank() && it != "null" }),
+                        notes = o.optString("notes", "")
+                    )
+                )
+                restoredRecords++
+            }
+        }
+
+        root.optJSONArray("utilityServices")?.let { arr ->
+            for (idx in 0 until arr.length()) {
+                val o = arr.getJSONObject(idx)
+                db.utilityServiceDao().upsert(
+                    UtilityServiceEntity(
+                        id = o.optLong("id", 0),
+                        name = o.optString("name", "Utility"),
+                        serviceType = o.optString("serviceType", "PER_UNIT"),
+                        unitLabel = o.optString("unitLabel", "L"),
+                        ratePerUnit = o.optDouble("ratePerUnit", 0.0),
+                        monthlyRate = o.optDouble("monthlyRate", 0.0),
+                        defaultDailyQty = o.optDouble("defaultDailyQty", 1.0),
+                        isActive = o.optBoolean("isActive", true),
+                        notes = o.optString("notes", "")
+                    )
+                )
+                restoredRecords++
+            }
+        }
+
+        root.optJSONArray("utilityAttendance")?.let { arr ->
+            for (idx in 0 until arr.length()) {
+                val o = arr.getJSONObject(idx)
+                db.utilityAttendanceDao().upsert(
+                    UtilityAttendanceEntity(
+                        id = o.optLong("id", 0),
+                        serviceId = o.optLong("serviceId", 0),
+                        dateKey = o.optString("dateKey", ""),
+                        monthKey = o.optString("monthKey", ""),
+                        quantity = o.optDouble("quantity", 1.0),
+                        note = o.optString("note", "")
+                    )
+                )
+                restoredRecords++
+            }
+        }
+
+        root.optJSONArray("sinkingFunds")?.let { arr ->
+            for (idx in 0 until arr.length()) {
+                val o = arr.getJSONObject(idx)
+                db.sinkingFundDao().upsert(
+                    SinkingFundEntity(
+                        id = o.optLong("id", 0),
+                        name = o.optString("name", "Bucket"),
+                        category = o.optString("category", "FESTIVAL"),
+                        targetAmount = o.optDouble("targetAmount", 0.0),
+                        savedAmount = o.optDouble("savedAmount", 0.0),
+                        targetMonthYear = o.optString("targetMonthYear", ""),
+                        notes = o.optString("notes", "")
+                    )
+                )
+                restoredRecords++
+            }
+        }
+
+        root.optJSONArray("memberSpendLimits")?.let { arr ->
+            for (idx in 0 until arr.length()) {
+                val o = arr.getJSONObject(idx)
+                val name = o.optString("memberName", "")
+                if (name.isNotBlank()) {
+                    db.memberSpendLimitDao().upsert(
+                        MemberSpendLimitEntity(
+                            memberName = name,
+                            monthlyLimit = o.optDouble("monthlyLimit", 0.0)
+                        )
+                    )
+                    restoredRecords++
+                }
+            }
+        }
+
+        root.optJSONArray("customCategories")?.let { arr ->
+            for (idx in 0 until arr.length()) {
+                val o = arr.getJSONObject(idx)
+                val name = o.optString("name", "")
+                if (name.isNotBlank()) {
+                    db.customCategoryDao().upsert(
+                        CustomCategoryEntity(
+                            name = name,
+                            colorArgb = o.optLong("colorArgb", 0xFF0EA5E9L),
+                            isHidden = o.optBoolean("isHidden", false),
+                            isCustom = o.optBoolean("isCustom", true),
+                            sortOrder = o.optInt("sortOrder", 100)
+                        )
+                    )
+                    restoredRecords++
+                }
+            }
+        }
+
+        root.optJSONArray("bankLockers")?.let { arr ->
+            for (idx in 0 until arr.length()) {
+                val o = arr.getJSONObject(idx)
+                db.bankLockerDao().upsert(
+                    BankLockerEntity(
+                        id = o.optLong("id", 0),
+                        bankName = o.optString("bankName", "Bank"),
+                        branchName = o.optString("branchName", ""),
+                        lockerNumber = o.optString("lockerNumber", ""),
+                        lockerSize = o.optString("lockerSize", "MEDIUM"),
+                        annualRent = o.optDouble("annualRent", 0.0),
+                        nextRentDueMillis = o.optLong("nextRentDueMillis", 0L),
+                        securityDepositFd = o.optDouble("securityDepositFd", 0.0),
+                        keyNumber = o.optString("keyNumber", ""),
+                        holders = o.optString("holders", "Self"),
+                        nomineeName = o.optString("nomineeName", ""),
+                        nomineeRelation = o.optString("nomineeRelation", ""),
+                        contentsSummary = o.optString("contentsSummary", ""),
+                        lastVisitedMillis = o.optLong("lastVisitedMillis", 0L),
                         attachmentPath = restoreAttachment(o.optString("attachmentKey", "").takeIf { it.isNotBlank() && it != "null" }),
                         notes = o.optString("notes", "")
                     )

@@ -31,6 +31,7 @@ import com.example.domain.AdvancedFinanceCalculators
 import com.example.domain.FinanceCalculators
 import com.example.domain.HealthAndDebtPlanner
 import com.example.domain.IndianBanks
+import com.example.ui.components.AttachmentViewerDialog
 import com.example.ui.components.BankLogoBadge
 import com.example.ui.components.CleanTabStrip
 import com.example.ui.components.CryptoAddressImportExportDialog
@@ -47,10 +48,11 @@ import java.util.concurrent.TimeUnit
 private enum class WealthSection(val label: String) {
     OVERVIEW("Overview & Goals"),
     BANKS("Banks & Wallets"),
+    LOCKERS("Bank Lockers"),
     FD_BONDS("FD, RD & Govt PF"),
     STOCKS_MF("Stocks, MF & NPS"),
     GOLD_LENDING("Gold, SGB & Udhaar"),
-    LOANS("Loans"),
+    LOANS("Loans & Debt"),
     CRYPTO("Live Crypto")
 }
 
@@ -71,6 +73,7 @@ fun WealthScreen(
     val recurringItems by viewModel.recurringItems.collectAsStateWithLifecycle()
     val netWorthSnapshots by viewModel.netWorthSnapshots.collectAsStateWithLifecycle()
     val capitalGainsDividends by viewModel.capitalGainsDividends.collectAsStateWithLifecycle()
+    val bankLockers by viewModel.bankLockers.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncingLivePrices.collectAsStateWithLifecycle()
 
     val masked = prefs.isPrivacyMasked
@@ -112,6 +115,7 @@ fun WealthScreen(
     var payingCreditCard by remember { mutableStateOf<BankAccountEntity?>(null) }
     var showSelfTransferDialog by remember { mutableStateOf(false) }
     var pendingDossierMasked by remember { mutableStateOf(false) }
+    var viewingLockerPhoto by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val exportDossierPdfLauncher = rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/pdf")
@@ -245,11 +249,38 @@ fun WealthScreen(
                     onDeleteSnapshot = { viewModel.deleteNetWorthSnapshot(it) },
                     onAddGoal = { showAddGoal = true },
                     onEditGoal = { editingGoal = it },
-                    onTopUpGoal = { toppingUpGoal = it }
+                    onTopUpGoal = { toppingUpGoal = it },
+                    lockersCount = bankLockers.size,
+                    lockersAnnualRent = bankLockers.sumOf { it.annualRent },
+                    onOpenLockers = { section = WealthSection.LOCKERS }
                 )
             }
 
+            WealthSection.LOCKERS -> {
+                item {
+                    BankLockersSection(
+                        lockers = bankLockers,
+                        masked = masked,
+                        onSaveLocker = { viewModel.saveBankLocker(it) },
+                        onLogVisitToday = { viewModel.logBankLockerVisitToday(it) },
+                        onDeleteLocker = { viewModel.deleteBankLocker(it) },
+                        onCompressAttachment = { uri, prefix -> viewModel.compressAttachment(uri, prefix) },
+                        onViewAttachment = { path, title -> viewingLockerPhoto = path to title },
+                        onConfirmSensitiveAction = onConfirmSensitiveAction
+                    )
+                }
+            }
+
             WealthSection.LOANS -> {
+                item {
+                    EmergencyRunwayAndDebtPlannerSection(
+                        bankAccounts = bankAccounts,
+                        investments = investments,
+                        transactions = transactions,
+                        loans = loans,
+                        masked = masked
+                    )
+                }
                 wealthLoansItems(
                     loans = loans,
                     bankAccounts = bankAccounts,
@@ -1029,6 +1060,14 @@ fun WealthScreen(
             onConfirmTransfer = { fromId, toId, amt, isAtm, note ->
                 viewModel.performSelfTransfer(fromId, toId, amt, isAtm, note)
             }
+        )
+    }
+
+    viewingLockerPhoto?.let { (path, title) ->
+        AttachmentViewerDialog(
+            imagePath = path,
+            title = title,
+            onDismiss = { viewingLockerPhoto = null }
         )
     }
 

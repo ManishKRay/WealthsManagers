@@ -27,9 +27,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SubscriptionEntity::class,
         CapitalGainDividendEntity::class,
         MaintenanceLogEntity::class,
-        DocumentVaultEntity::class
+        DocumentVaultEntity::class,
+        UtilityServiceEntity::class,
+        UtilityAttendanceEntity::class,
+        SinkingFundEntity::class,
+        MemberSpendLimitEntity::class,
+        CustomCategoryEntity::class,
+        BankLockerEntity::class
     ],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -52,6 +58,12 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun capitalGainDividendDao(): CapitalGainDividendDao
     abstract fun maintenanceLogDao(): MaintenanceLogDao
     abstract fun documentVaultDao(): DocumentVaultDao
+    abstract fun utilityServiceDao(): UtilityServiceDao
+    abstract fun utilityAttendanceDao(): UtilityAttendanceDao
+    abstract fun sinkingFundDao(): SinkingFundDao
+    abstract fun memberSpendLimitDao(): MemberSpendLimitDao
+    abstract fun customCategoryDao(): CustomCategoryDao
+    abstract fun bankLockerDao(): BankLockerDao
 
     companion object {
         @Volatile
@@ -276,13 +288,104 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN reimbursementStatus TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS utility_services (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        serviceType TEXT NOT NULL DEFAULT 'PER_UNIT',
+                        unitLabel TEXT NOT NULL DEFAULT 'L',
+                        ratePerUnit REAL NOT NULL DEFAULT 60.0,
+                        monthlyRate REAL NOT NULL DEFAULT 0.0,
+                        defaultDailyQty REAL NOT NULL DEFAULT 1.0,
+                        isActive INTEGER NOT NULL DEFAULT 1,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS utility_attendance (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        serviceId INTEGER NOT NULL DEFAULT 0,
+                        dateKey TEXT NOT NULL,
+                        monthKey TEXT NOT NULL,
+                        quantity REAL NOT NULL DEFAULT 1.0,
+                        note TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS sinking_funds (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        category TEXT NOT NULL DEFAULT 'FESTIVAL',
+                        targetAmount REAL NOT NULL DEFAULT 0.0,
+                        savedAmount REAL NOT NULL DEFAULT 0.0,
+                        targetMonthYear TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS member_spend_limits (
+                        memberName TEXT PRIMARY KEY NOT NULL,
+                        monthlyLimit REAL NOT NULL DEFAULT 0.0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS custom_categories (
+                        name TEXT PRIMARY KEY NOT NULL,
+                        colorArgb INTEGER NOT NULL DEFAULT 4279149961,
+                        isHidden INTEGER NOT NULL DEFAULT 0,
+                        isCustom INTEGER NOT NULL DEFAULT 1,
+                        sortOrder INTEGER NOT NULL DEFAULT 100
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS bank_lockers (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        bankName TEXT NOT NULL,
+                        branchName TEXT NOT NULL DEFAULT '',
+                        lockerNumber TEXT NOT NULL,
+                        lockerSize TEXT NOT NULL DEFAULT 'MEDIUM',
+                        annualRent REAL NOT NULL DEFAULT 0.0,
+                        nextRentDueMillis INTEGER NOT NULL DEFAULT 0,
+                        securityDepositFd REAL NOT NULL DEFAULT 0.0,
+                        keyNumber TEXT NOT NULL DEFAULT '',
+                        holders TEXT NOT NULL DEFAULT 'Self',
+                        nomineeName TEXT NOT NULL DEFAULT '',
+                        nomineeRelation TEXT NOT NULL DEFAULT '',
+                        contentsSummary TEXT NOT NULL DEFAULT '',
+                        lastVisitedMillis INTEGER NOT NULL DEFAULT 0,
+                        attachmentPath TEXT,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "dhanvault.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                ).addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+                )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

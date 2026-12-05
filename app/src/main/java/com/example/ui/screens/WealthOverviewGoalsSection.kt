@@ -57,7 +57,10 @@ fun LazyListScope.wealthOverviewAndGoalsItems(
     onDeleteSnapshot: (Long) -> Unit,
     onAddGoal: () -> Unit,
     onEditGoal: (FinancialGoalEntity) -> Unit,
-    onTopUpGoal: (FinancialGoalEntity) -> Unit
+    onTopUpGoal: (FinancialGoalEntity) -> Unit,
+    lockersCount: Int = 0,
+    lockersAnnualRent: Double = 0.0,
+    onOpenLockers: () -> Unit = {}
 ) {
     // 1. Net Worth & Asset Allocation Card
     item(key = "wealth_allocation_hero") {
@@ -131,6 +134,70 @@ fun LazyListScope.wealthOverviewAndGoalsItems(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+
+    // 1.1 Bank Lockers Quick-Access Card
+    item(key = "wealth_bank_lockers_shortcut") {
+        Card(
+            onClick = onOpenLockers,
+            modifier = Modifier.fillMaxWidth().testTag("wealth_overview_lockers_card"),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.Lock,
+                                contentDescription = "Bank Lockers",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Bank Lockers",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (lockersCount == 0) {
+                                "Store locker #, key #, rent due, nominee & contents"
+                            } else {
+                                "$lockersCount active locker(s) • Annual rent ${FinanceCalculators.compactInr(lockersAnnualRent, masked)}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = onOpenLockers,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(if (lockersCount == 0) "+ Add" else "Open", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

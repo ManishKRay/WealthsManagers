@@ -115,6 +115,37 @@ class DhanVaultViewModel(application: Application) : AndroidViewModel(applicatio
     val documentVaultItems: StateFlow<List<DocumentVaultEntity>> = db.documentVaultDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val utilityServices: StateFlow<List<UtilityServiceEntity>> = db.utilityServiceDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val utilityAttendance: StateFlow<List<UtilityAttendanceEntity>> = db.utilityAttendanceDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val sinkingFunds: StateFlow<List<SinkingFundEntity>> = db.sinkingFundDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val memberSpendLimits: StateFlow<List<MemberSpendLimitEntity>> = db.memberSpendLimitDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val customCategoryConfigs: StateFlow<List<CustomCategoryEntity>> = db.customCategoryDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val bankLockers: StateFlow<List<BankLockerEntity>> = db.bankLockerDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val visibleExpenseCategories: StateFlow<List<String>> = combine(
+        customCategoryConfigs,
+        preferences
+    ) { configs, prefs ->
+        val merged = configs.toMutableList()
+        prefs.customCategoriesCsv.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { legacy ->
+            if (merged.none { it.name.equals(legacy, ignoreCase = true) }) {
+                merged.add(CustomCategoryEntity(name = legacy, isCustom = true, isHidden = false))
+            }
+        }
+        com.example.domain.HouseholdPlanningEngine.resolveVisibleExpenseCategories(merged)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FinanceCalculators.expenseCategories)
+
     // Profile & Family-filtered views (and Decoy clean profile isolation)
     val bankAccounts: StateFlow<List<BankAccountEntity>> = combine(
         rawBankAccounts, preferences, isDecoyMode
@@ -2014,5 +2045,236 @@ class DhanVaultViewModel(application: Application) : AndroidViewModel(applicatio
         prefsRepo.addCustomFamilyMember(cleaned)
         prefsRepo.setActiveFamilyMember(cleaned)
         showMessage("Added & switched to $cleaned.")
+    }
+
+    // --- Custom Expense Categories Manager ---
+    fun saveCustomCategoryConfig(
+        name: String,
+        colorArgb: Long = 0xFF0EA5E9L,
+        isHidden: Boolean = false,
+        isCustom: Boolean = true
+    ) = viewModelScope.launch {
+        val cleaned = FinanceCalculators.capitalizeAfterSpaces(name).trim()
+        if (cleaned.isBlank()) return@launch
+        db.customCategoryDao().upsert(
+            CustomCategoryEntity(
+                name = cleaned,
+                colorArgb = colorArgb,
+                isHidden = isHidden,
+                isCustom = isCustom
+            )
+        )
+        showMessage(if (isHidden) "Category \"$cleaned\" hidden." else "Category \"$cleaned\" saved.")
+    }
+
+    fun deleteCustomCategoryConfig(name: String) = viewModelScope.launch {
+        db.customCategoryDao().deleteByName(name)
+        showMessage("Removed custom category \"$name\".")
+    }
+
+    // --- Member-Wise Spend Limits ---
+    fun saveMemberSpendLimit(memberName: String, monthlyLimit: Double) = viewModelScope.launch {
+        val cleaned = memberName.trim()
+        if (cleaned.isBlank()) return@launch
+        if (monthlyLimit <= 0.0) {
+            db.memberSpendLimitDao().deleteByMember(cleaned)
+            showMessage("Removed monthly spend limit for $cleaned.")
+        } else {
+            db.memberSpendLimitDao().upsert(MemberSpendLimitEntity(cleaned, monthlyLimit))
+            showMessage("Set ${FinanceCalculators.formatCompactInr(monthlyLimit)}/mo limit for $cleaned.")
+        }
+    }
+
+    // --- Daily Utility Attendance & Bill Tracker (Milk, Maid, Tiffin, Newspaper) ---
+    fun saveUtilityService(service: UtilityServiceEntity) = viewModelScope.launch {
+        db.utilityServiceDao().upsert(service)
+        showMessage("${service.name} utility saved.")
+    }
+
+    fun deleteUtilityService(id: Long) = viewModelScope.launch {
+        db.utilityAttendanceDao().deleteForService(id)
+        db.utilityServiceDao().deleteById(id)
+        showMessage("Utility service deleted.")
+    }
+
+    fun setUtilityDayQuantity(
+        serviceId: Long,
+        year: Int,
+        monthOneBased: Int,
+        day: Int,
+        quantity: Double
+    ) = viewModelScope.launch {
+        val dateKey = com.example.domain.HouseholdPlanningEngine.formatDateKey(year, monthOneBased, day)
+        val monthKey = com.example.domain.HouseholdPlanningEngine.formatMonthKey(year, monthOneBased)
+        val existing = db.utilityAttendanceDao().findEntry(serviceId, dateKey)
+        db.utilityAttendanceDao().upsert(
+            UtilityAttendanceEntity(
+                id = existing?.id ?: 0L,
+                serviceId = serviceId,
+                dateKey = dateKey,
+                monthKey = monthKey,
+                quantity = quantity.coerceAtLeast(0.0),
+                note = existing?.note ?: ""
+            )
+        )
+    }
+
+    fun fillUtilityMonthDefault(service: UtilityServiceEntity, year: Int, monthOneBased: Int) = viewModelScope.launch {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.YEAR, year)
+            set(java.util.Calendar.MONTH, (monthOneBased - 1).coerceIn(0, 11))
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+        }
+        val daysInMonth = cal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+        val todayCal = java.util.Calendar.getInstance()
+        val maxDay = if (todayCal.get(java.util.Calendar.YEAR) == year &&
+            todayCal.get(java.util.Calendar.MONTH) == (monthOneBased - 1)
+        ) {
+            todayCal.get(java.util.Calendar.DAY_OF_MONTH)
+        } else {
+            daysInMonth
+        }
+        val monthKey = com.example.domain.HouseholdPlanningEngine.formatMonthKey(year, monthOneBased)
+        var filled = 0
+        for (d in 1..maxDay) {
+            val dateKey = com.example.domain.HouseholdPlanningEngine.formatDateKey(year, monthOneBased, d)
+            if (db.utilityAttendanceDao().findEntry(service.id, dateKey) == null) {
+                db.utilityAttendanceDao().upsert(
+                    UtilityAttendanceEntity(
+                        serviceId = service.id,
+                        dateKey = dateKey,
+                        monthKey = monthKey,
+                        quantity = service.defaultDailyQty.coerceAtLeast(0.5)
+                    )
+                )
+                filled++
+            }
+        }
+        showMessage("Marked $filled day(s) as ${service.defaultDailyQty} ${service.unitLabel} for ${service.name}.")
+    }
+
+    fun logUtilityMonthBillAsExpense(service: UtilityServiceEntity, monthLabel: String, billAmount: Double) =
+        viewModelScope.launch {
+            if (billAmount <= 0.0) {
+                showMessage("Calculated bill is 0 — mark delivery/attendance days first.")
+                return@launch
+            }
+            db.transactionDao().upsert(
+                TransactionEntity(
+                    type = "EXPENSE",
+                    amount = billAmount,
+                    category = "Bills & Utilities",
+                    merchantOrNote = "${service.name} Bill ($monthLabel)",
+                    dateMillis = System.currentTimeMillis(),
+                    profileTag = preferences.value.activeProfile.takeIf { it != "All" } ?: "Personal",
+                    familyMember = preferences.value.activeFamilyMember.takeIf { it != "All" } ?: "Self",
+                    tags = "#UtilityBill"
+                )
+            )
+            refreshExpenseWidget()
+            showMessage("Logged ${service.name} bill (${FinanceCalculators.formatCompactInr(billAmount)}) as expense.")
+        }
+
+    // --- Reimbursable Expense Status Toggle ---
+    fun cycleTransactionReimbursement(tx: TransactionEntity) = viewModelScope.launch {
+        val next = when (tx.reimbursementStatus) {
+            "PENDING" -> "REIMBURSED"
+            "REIMBURSED" -> "PENDING"
+            else -> "PENDING"
+        }
+        db.transactionDao().upsert(tx.copy(reimbursementStatus = next))
+        showMessage(
+            if (next == "REIMBURSED") "Marked \"${tx.merchantOrNote.ifBlank { tx.category }}\" as Reimbursed."
+            else "Marked \"${tx.merchantOrNote.ifBlank { tx.category }}\" as Pending Reimbursement."
+        )
+    }
+
+    // --- Household Expense Report Exports (PDF & CSV) ---
+    fun exportHouseholdExpensePdf(
+        uri: Uri,
+        periodLabel: String,
+        reportTransactions: List<TransactionEntity>
+    ) = viewModelScope.launch {
+        runCatching {
+            val members = FinanceCalculators.parseFamilyMembers(preferences.value.customFamilyMembersCsv, includeAll = false)
+            com.example.data.export.HouseholdExpenseReportExporter.exportPdf(
+                context = getApplication(),
+                uri = uri,
+                periodLabel = periodLabel,
+                transactions = reportTransactions,
+                memberLimits = memberSpendLimits.value,
+                familyMembers = members
+            )
+        }.onSuccess { count ->
+            showMessage("Exported Household Expense PDF ($count entries) for $periodLabel.")
+        }.onFailure { err ->
+            showMessage("PDF export failed: ${err.message}")
+        }
+    }
+
+    fun exportHouseholdExpenseCsv(
+        uri: Uri,
+        reportTransactions: List<TransactionEntity>
+    ) = viewModelScope.launch {
+        runCatching {
+            com.example.data.export.HouseholdExpenseReportExporter.exportCsv(
+                context = getApplication(),
+                uri = uri,
+                transactions = reportTransactions
+            )
+        }.onSuccess { count ->
+            showMessage("Exported Household Expense CSV ($count entries).")
+        }.onFailure { err ->
+            showMessage("CSV export failed: ${err.message}")
+        }
+    }
+
+    // --- Annual Sinking-Fund Buckets ---
+    fun saveSinkingFund(fund: SinkingFundEntity) = viewModelScope.launch {
+        db.sinkingFundDao().upsert(fund)
+        showMessage("${fund.name} sinking fund saved.")
+    }
+
+    fun depositToSinkingFund(fund: SinkingFundEntity, depositAmount: Double, alsoLogExpense: Boolean) =
+        viewModelScope.launch {
+            if (depositAmount <= 0.0) return@launch
+            db.sinkingFundDao().upsert(fund.copy(savedAmount = fund.savedAmount + depositAmount))
+            if (alsoLogExpense) {
+                db.transactionDao().upsert(
+                    TransactionEntity(
+                        type = "EXPENSE",
+                        amount = depositAmount,
+                        category = "Investments",
+                        merchantOrNote = "Sinking Fund Deposit: ${fund.name}",
+                        dateMillis = System.currentTimeMillis(),
+                        profileTag = preferences.value.activeProfile.takeIf { it != "All" } ?: "Personal",
+                        familyMember = preferences.value.activeFamilyMember.takeIf { it != "All" } ?: "Self",
+                        tags = "#SinkingFund"
+                    )
+                )
+                refreshExpenseWidget()
+            }
+            showMessage("Added ${FinanceCalculators.formatCompactInr(depositAmount)} to ${fund.name}.")
+        }
+
+    fun deleteSinkingFund(id: Long) = viewModelScope.launch {
+        db.sinkingFundDao().deleteById(id)
+        showMessage("Sinking fund deleted.")
+    }
+
+    // --- Bank Lockers (Wealth) ---
+    fun saveBankLocker(locker: BankLockerEntity) = viewModelScope.launch {
+        db.bankLockerDao().upsert(locker)
+        showMessage("${locker.bankName} locker saved.")
+    }
+
+    fun logBankLockerVisitToday(locker: BankLockerEntity) = viewModelScope.launch {
+        db.bankLockerDao().upsert(locker.copy(lastVisitedMillis = System.currentTimeMillis()))
+        showMessage("Logged locker visit today for ${locker.bankName}.")
+    }
+
+    fun deleteBankLocker(id: Long) = viewModelScope.launch {
+        db.bankLockerDao().deleteById(id)
+        showMessage("Bank locker removed.")
     }
 }

@@ -42,7 +42,9 @@ data class TransactionEntity(
     val referenceId: String = "",
     val profileTag: String = "Personal",
     val familyMember: String = "Self",
-    val tripName: String = ""
+    val tripName: String = "",
+    val tags: String = "", // Space-separated hashtags e.g. "#OfficeClaim #Medical"
+    val reimbursementStatus: String = "NONE" // NONE, PENDING, REIMBURSED
 )
 
 @Entity(tableName = "category_budgets")
@@ -353,5 +355,89 @@ data class DocumentVaultEntity(
     val notes: String = ""
 )
 
+/**
+ * Daily Utility Service (Milk, Maid, Tiffin, Newspaper, Water Can, Car Wash, etc.).
+ */
+@Entity(tableName = "utility_services")
+data class UtilityServiceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val serviceType: String = "PER_UNIT", // PER_UNIT (Milk/Tiffin/Paper) or MONTHLY_FIXED (Maid/Driver)
+    val unitLabel: String = "L", // L, Day, Tiffin, Can, Paper
+    val ratePerUnit: Double = 60.0,
+    val monthlyRate: Double = 0.0,
+    val defaultDailyQty: Double = 1.0,
+    val isActive: Boolean = true,
+    val notes: String = ""
+)
 
+/**
+ * Per-day attendance / delivery quantity entry for a Utility Service.
+ */
+@Entity(tableName = "utility_attendance")
+data class UtilityAttendanceEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val serviceId: Long,
+    val dateKey: String, // yyyy-MM-dd
+    val monthKey: String, // yyyy-MM
+    val quantity: Double = 1.0, // 0.0 = absent/skipped, >0 = delivered/present quantity
+    val note: String = ""
+)
 
+/**
+ * Annual Sinking-Fund Savings Bucket (Diwali, School Fees, Car Insurance, Property Tax, Vacation).
+ */
+@Entity(tableName = "sinking_funds")
+data class SinkingFundEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val category: String = "FESTIVAL", // FESTIVAL, EDUCATION, INSURANCE, TRAVEL, TAX, HOME, OTHER
+    val targetAmount: Double = 0.0,
+    val savedAmount: Double = 0.0,
+    val targetMonthYear: String = "", // yyyy-MM
+    val notes: String = ""
+)
+
+/**
+ * Monthly Spend Limit per Family Member (Wife, Husband, Self, Father, Mother, Custom).
+ */
+@Entity(tableName = "member_spend_limits")
+data class MemberSpendLimitEntity(
+    @PrimaryKey val memberName: String,
+    val monthlyLimit: Double = 0.0
+)
+
+/**
+ * Custom & Hidden Expense Categories Manager.
+ */
+@Entity(tableName = "custom_categories")
+data class CustomCategoryEntity(
+    @PrimaryKey val name: String,
+    val colorArgb: Long = 0xFF0EA5E9L,
+    val isHidden: Boolean = false,
+    val isCustom: Boolean = true,
+    val sortOrder: Int = 100
+)
+
+/**
+ * Bank Locker Registry in Wealth (Locker #, Size, Annual Rent, Security FD, Holders, Nominee, Contents, Visits).
+ */
+@Entity(tableName = "bank_lockers")
+data class BankLockerEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val bankName: String,
+    val branchName: String = "",
+    val lockerNumber: String,
+    val lockerSize: String = "MEDIUM", // SMALL, MEDIUM, LARGE, EXTRA_LARGE
+    val annualRent: Double = 0.0,
+    val nextRentDueMillis: Long = 0L,
+    val securityDepositFd: Double = 0.0,
+    val keyNumber: String = "",
+    val holders: String = "Self",
+    val nomineeName: String = "",
+    val nomineeRelation: String = "",
+    val contentsSummary: String = "",
+    val lastVisitedMillis: Long = 0L,
+    val attachmentPath: String? = null,
+    val notes: String = ""
+)

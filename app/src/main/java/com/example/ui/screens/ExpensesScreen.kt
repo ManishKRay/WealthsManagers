@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -61,6 +63,7 @@ private enum class ExpenseViewTab {
     BUDGETS,
     BILLS,
     SUBS,
+    UTILITIES,
     TRIPS_SPLIT
 }
 
@@ -75,15 +78,21 @@ fun ExpensesScreen(
     val coroutineScope = rememberCoroutineScope()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val transactions by viewModel.transactions.collectAsStateWithLifecycle()
+    val rawTransactions by viewModel.rawTransactions.collectAsStateWithLifecycle()
     val accounts by viewModel.bankAccounts.collectAsStateWithLifecycle()
     val budgets by viewModel.budgets.collectAsStateWithLifecycle()
     val recurringItems by viewModel.recurringItems.collectAsStateWithLifecycle()
     val subscriptions by viewModel.subscriptions.collectAsStateWithLifecycle()
+    val utilityServices by viewModel.utilityServices.collectAsStateWithLifecycle()
+    val utilityAttendance by viewModel.utilityAttendance.collectAsStateWithLifecycle()
+    val memberSpendLimits by viewModel.memberSpendLimits.collectAsStateWithLifecycle()
+    val customCategoryConfigs by viewModel.customCategoryConfigs.collectAsStateWithLifecycle()
+    val visibleExpenseCategories by viewModel.visibleExpenseCategories.collectAsStateWithLifecycle()
     val investments by viewModel.investments.collectAsStateWithLifecycle()
     val policies by viewModel.insurancePolicies.collectAsStateWithLifecycle()
     val masked = prefs.isPrivacyMasked
-    val customCategories = remember(prefs.customCategoriesCsv) {
-        CategoryCatalog.parseCustomCategories(prefs.customCategoriesCsv)
+    val customCategories = remember(prefs.customCategoriesCsv, visibleExpenseCategories) {
+        (CategoryCatalog.parseCustomCategories(prefs.customCategoriesCsv) + visibleExpenseCategories).distinct()
     }
     val allMemberOptions = remember(prefs.customFamilyMembersCsv) {
         FinanceCalculators.parseFamilyMembers(prefs.customFamilyMembersCsv, includeAll = true)
@@ -95,6 +104,7 @@ fun ExpensesScreen(
         mutableStateOf(prefs.activeFamilyMember.takeIf { it != "All" } ?: "Self")
     }
     var showAddMemberDialog by remember { mutableStateOf(false) }
+    var showManageCategoriesDialog by remember { mutableStateOf(false) }
 
     var activeTab by remember {
         mutableStateOf(
@@ -107,6 +117,7 @@ fun ExpensesScreen(
         }
     }
     var showQuickBar by remember { mutableStateOf(true) }
+    var showQuickExtras by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
     var showChartsDialog by remember { mutableStateOf(false) }
 
@@ -122,24 +133,54 @@ fun ExpensesScreen(
     var quickAutoCategorized by remember { mutableStateOf(false) }
     var quickAmount by remember { mutableStateOf("") }
     var quickDescription by remember { mutableStateOf("") }
+    var quickTags by remember { mutableStateOf("") }
+    var quickReimbursable by remember { mutableStateOf(false) }
     var quickAccountId by remember(accounts) { mutableLongStateOf(accounts.firstOrNull()?.id ?: 0L) }
+    var pendingQuickDuplicate by remember { mutableStateOf<Pair<TransactionEntity, List<TransactionEntity>>?>(null) }
 
     var editingTx by remember { mutableStateOf<TransactionEntity?>(null) }
     var viewingReceipt by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showCsvImport by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
+    var activeTagFilter by remember { mutableStateOf<String?>(null) }
+    var pendingClaimsOnly by remember { mutableStateOf(false) }
 
-    // CSV & PDF SAF Launchers
+    fun periodTransactionsForReport(): Pair<String, List<TransactionEntity>> {
+        val base = rawTransactions.filter { tx ->
+            prefs.activeProfile == "All" || tx.profileTag.equals(prefs.activeProfile, ignoreCase = true)
+        }
+        return if (activeTab == ExpenseViewTab.YEARLY) {
+            val yearTxs = base.filter {
+                val c = Calendar.getInstance().apply { timeInMillis = it.dateMillis }
+                c.get(Calendar.YEAR) == selectedYear
+            }
+            "Year $selectedYear" to yearTxs
+        } else {
+            val monthTxs = base.filter {
+                val c = Calendar.getInstance().apply { timeInMillis = it.dateMillis }
+                c.get(Calendar.YEAR) == selectedYear && c.get(Calendar.MONTH) == selectedMonth
+            }
+            FinanceCalculators.formatMonthYear(selectedYear, selectedMonth + 1) to monthTxs
+        }
+    }
+
+    // Household Expense Report CSV & PDF SAF Launchers (#7)
     val exportCsvLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv")
     ) { uri ->
-        if (uri != null) viewModel.exportCsvToUri(uri, onlyExpenses = false)
+        if (uri != null) {
+            val (_, reportTxs) = periodTransactionsForReport()
+            viewModel.exportHouseholdExpenseCsv(uri, reportTxs)
+        }
     }
     val exportPdfLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/pdf")
     ) { uri ->
-        if (uri != null) viewModel.exportPdfToUri(uri, onlyExpenses = false)
+        if (uri != null) {
+            val (label, reportTxs) = periodTransactionsForReport()
+            viewModel.exportHouseholdExpensePdf(uri, label, reportTxs)
+        }
     }
 
     var isScanningReceipt by remember { mutableStateOf(false) }
@@ -221,11 +262,17 @@ fun ExpensesScreen(
         }
     }
 
-    val filteredTransactions = remember(transactions, searchQuery) {
-        if (searchQuery.isBlank()) transactions
-        else transactions.filter {
-            it.merchantOrNote.contains(searchQuery, ignoreCase = true) ||
-                it.category.contains(searchQuery, ignoreCase = true)
+    val filteredTransactions = remember(transactions, searchQuery, activeTagFilter, pendingClaimsOnly) {
+        transactions.filter { tx ->
+            val matchesQuery = searchQuery.isBlank() ||
+                tx.merchantOrNote.contains(searchQuery, ignoreCase = true) ||
+                tx.category.contains(searchQuery, ignoreCase = true) ||
+                tx.tags.contains(searchQuery, ignoreCase = true)
+            val matchesTag = activeTagFilter == null ||
+                com.example.domain.HouseholdPlanningEngine.extractHashtags(tx.tags, tx.merchantOrNote)
+                    .any { it.equals(activeTagFilter, ignoreCase = true) }
+            val matchesClaim = !pendingClaimsOnly || tx.reimbursementStatus == "PENDING"
+            matchesQuery && matchesTag && matchesClaim
         }
     }
 
@@ -304,29 +351,43 @@ fun ExpensesScreen(
         } else {
             prefs.activeFamilyMember.takeIf { it != "All" } ?: "Self"
         }
-        viewModel.saveTransaction(
-            TransactionEntity(
-                type = type,
+        val candidate = TransactionEntity(
+            type = type,
+            amount = amt,
+            category = cat,
+            merchantOrNote = note,
+            dateMillis = entryCal.timeInMillis,
+            accountId = if (isQuickAccessOnly) 0L else quickAccountId,
+            profileTag = prefs.activeProfile.takeIf { it != "All" } ?: "Personal",
+            familyMember = effectiveMember,
+            tags = com.example.domain.HouseholdPlanningEngine.normalizeTagsInput(quickTags),
+            reimbursementStatus = if (quickIsExpense && quickReimbursable) "PENDING" else "NONE"
+        )
+        if (quickIsExpense) {
+            val dups = com.example.domain.HouseholdPlanningEngine.findPotentialDuplicates(
+                transactions = rawTransactions,
                 amount = amt,
                 category = cat,
-                merchantOrNote = note,
-                dateMillis = entryCal.timeInMillis,
-                accountId = if (isQuickAccessOnly) 0L else quickAccountId,
-                profileTag = prefs.activeProfile.takeIf { it != "All" } ?: "Personal",
-                familyMember = effectiveMember
-            ),
-            isEdit = false
-        )
+                dateMillis = entryCal.timeInMillis
+            )
+            if (dups.isNotEmpty()) {
+                pendingQuickDuplicate = candidate to dups
+                return
+            }
+        }
+        viewModel.saveTransaction(candidate, isEdit = false)
         quickAmount = ""
         quickDescription = ""
         quickCategory = ""
+        quickTags = ""
+        quickReimbursable = false
         quickCategoryManual = false
         quickAutoCategorized = false
     }
 
     // Smart category suggestions + previous Debit/Credit entry autocomplete (triggers on 1st character!)
-    val quickSuggestions = remember(quickCategory, quickIsExpense, transactions, prefs.enableAutoSuggestions) {
-        val baseCats = if (quickIsExpense) FinanceCalculators.expenseCategories else FinanceCalculators.incomeCategories
+    val quickSuggestions = remember(quickCategory, quickIsExpense, transactions, visibleExpenseCategories, prefs.enableAutoSuggestions) {
+        val baseCats = if (quickIsExpense) visibleExpenseCategories else FinanceCalculators.incomeCategories
         val pastCats = if (prefs.enableAutoSuggestions) {
             transactions.filter { it.type == (if (quickIsExpense) "EXPENSE" else "INCOME") }
                 .map { it.category }.distinct()
@@ -388,7 +449,8 @@ fun ExpensesScreen(
                             ExpenseViewTab.BUDGETS -> 4
                             ExpenseViewTab.BILLS -> 5
                             ExpenseViewTab.SUBS -> 6
-                            ExpenseViewTab.TRIPS_SPLIT -> 7
+                            ExpenseViewTab.UTILITIES -> 7
+                            ExpenseViewTab.TRIPS_SPLIT -> 8
                         },
                         edgePadding = 4.dp,
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -444,6 +506,12 @@ fun ExpensesScreen(
                             onClick = { activeTab = ExpenseViewTab.SUBS },
                             text = { Text("Subs", fontWeight = FontWeight.SemiBold, maxLines = 1) },
                             modifier = Modifier.testTag("exp_tab_subs")
+                        )
+                        Tab(
+                            selected = activeTab == ExpenseViewTab.UTILITIES,
+                            onClick = { activeTab = ExpenseViewTab.UTILITIES },
+                            text = { Text("Milk & Maid", fontWeight = FontWeight.SemiBold, maxLines = 1) },
+                            modifier = Modifier.testTag("exp_tab_utilities")
                         )
                         Tab(
                             selected = activeTab == ExpenseViewTab.TRIPS_SPLIT,
@@ -543,6 +611,14 @@ fun ExpensesScreen(
                                 leadingIcon = { Icon(Icons.Rounded.PieChart, contentDescription = null, modifier = Modifier.size(16.dp)) },
                                 label = { Text("Charts", maxLines = 1) },
                                 modifier = Modifier.testTag("exp_charts_chip")
+                            )
+                        }
+                        item {
+                            AssistChip(
+                                onClick = { showManageCategoriesDialog = true },
+                                leadingIcon = { Icon(Icons.Rounded.Category, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                                label = { Text("Categories", maxLines = 1) },
+                                modifier = Modifier.testTag("exp_manage_categories_chip")
                             )
                         }
                         item {
@@ -654,6 +730,19 @@ fun ExpensesScreen(
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                         contentPadding = PaddingValues(bottom = 16.dp)
                     ) {
+                        item {
+                            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                                ReimbursementAndTagsCard(
+                                    transactions = transactions,
+                                    selectedTag = activeTagFilter,
+                                    showPendingOnly = pendingClaimsOnly,
+                                    masked = masked,
+                                    onSelectTag = { activeTagFilter = it },
+                                    onTogglePendingOnly = { pendingClaimsOnly = !pendingClaimsOnly },
+                                    onCycleReimbursement = { viewModel.cycleTransactionReimbursement(it) }
+                                )
+                            }
+                        }
                         // Date Banner Bar (< [04] December, 2026 / Friday | Balance ₹... >)
                         item {
                             Surface(
@@ -827,41 +916,95 @@ fun ExpensesScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                TextButton(onClick = onOpenFullAddDialog) {
-                                    Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Full Form", style = MaterialTheme.typography.labelMedium)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    TextButton(
+                                        onClick = onOpenFullAddDialog,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Full Form", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    }
+                                    val hasExtras = quickTags.isNotBlank() || quickReimbursable
+                                    FilterChip(
+                                        selected = showQuickExtras || hasExtras,
+                                        onClick = {
+                                            if (!showQuickBar) showQuickBar = true
+                                            showQuickExtras = !showQuickExtras
+                                        },
+                                        label = {
+                                            Text(
+                                                if (hasExtras) "Extras •" else "Extras",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("quick_exp_extras_toggle")
+                                    )
                                 }
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    IconButton(
+                                    Surface(
                                         onClick = { launchVoiceInput() },
-                                        modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(40.dp).testTag("quick_bar_voice_btn")
                                     ) {
-                                        Icon(Icons.Rounded.Mic, contentDescription = "Voice quick-log expense", modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Rounded.Mic,
+                                                contentDescription = "Voice quick-log expense",
+                                                modifier = Modifier.size(20.dp),
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
                                     }
-                                    IconButton(
+                                    Surface(
                                         onClick = { launchReceiptScanner() },
-                                        modifier = Modifier.size(36.dp).clip(CircleShape).background(GainGreen.copy(alpha = 0.16f))
+                                        shape = CircleShape,
+                                        color = GainGreen.copy(alpha = 0.16f),
+                                        modifier = Modifier.size(40.dp).testTag("quick_bar_scan_btn")
                                     ) {
-                                        Icon(Icons.Rounded.DocumentScanner, contentDescription = "Scan bill receipt OCR", modifier = Modifier.size(18.dp), tint = GainGreen)
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Rounded.DocumentScanner,
+                                                contentDescription = "Scan bill receipt OCR",
+                                                modifier = Modifier.size(20.dp),
+                                                tint = GainGreen
+                                            )
+                                        }
                                     }
-                                    IconButton(
+                                    Surface(
                                         onClick = { showQuickBar = !showQuickBar },
-                                        modifier = Modifier.size(36.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface)
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                        modifier = Modifier.size(40.dp).testTag("quick_bar_collapse_btn")
                                     ) {
-                                        Icon(
-                                            imageVector = if (showQuickBar) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                                            contentDescription = "Toggle quick entry"
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (showQuickBar) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
+                                                contentDescription = "Toggle quick entry",
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
                             AnimatedVisibility(visible = showQuickBar) {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 300.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     // Segmented Income (Credit) | Expense (Debit) pill toggle
                                     Row(
                                         modifier = Modifier
@@ -901,11 +1044,11 @@ fun ExpensesScreen(
                                         }
                                     }
 
-                                    // Category Logo Picker + Category / Amount / Green Check Submit row
+                                    // Row 1: Category Logo Picker + Category + Amount (spacious, never squeezed)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Surface(
                                             onClick = { showCategorySheet = true },
@@ -913,7 +1056,7 @@ fun ExpensesScreen(
                                             color = MaterialTheme.colorScheme.surface,
                                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                             modifier = Modifier
-                                                .size(48.dp)
+                                                .size(50.dp)
                                                 .testTag("quick_exp_cat_picker_btn")
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
@@ -941,7 +1084,7 @@ fun ExpensesScreen(
                                                 quickCategoryManual = formatted.isNotBlank()
                                                 quickAutoCategorized = false
                                             },
-                                            placeholder = { Text(if (quickAutoCategorized) "Auto" else "Category") },
+                                            placeholder = { Text(if (quickAutoCategorized) "Auto" else "Category", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                             trailingIcon = if (quickAutoCategorized && quickCategory.isNotBlank()) {
                                                 {
@@ -954,26 +1097,16 @@ fun ExpensesScreen(
                                                 }
                                             } else null,
                                             singleLine = true,
-                                            modifier = Modifier.weight(1.25f).testTag("quick_exp_category")
+                                            modifier = Modifier.weight(1.15f).testTag("quick_exp_category")
                                         )
                                         OutlinedTextField(
                                             value = quickAmount,
                                             onValueChange = { quickAmount = it.filter { c -> c.isDigit() || c == '.' } },
-                                            placeholder = { Text("Amount") },
+                                            placeholder = { Text("Amount", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             singleLine = true,
-                                            modifier = Modifier.weight(1f).testTag("quick_exp_amount")
+                                            modifier = Modifier.weight(0.95f).testTag("quick_exp_amount")
                                         )
-                                        FilledIconButton(
-                                            onClick = { saveQuickEntry() },
-                                            colors = IconButtonDefaults.filledIconButtonColors(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.onPrimary
-                                            ),
-                                            modifier = Modifier.size(48.dp).testTag("quick_exp_save_btn")
-                                        ) {
-                                            Icon(Icons.Rounded.Check, contentDescription = "Save quick entry")
-                                        }
                                     }
 
                                     // Previous Debit/Credit entries matching typed letters (e.g., typing "n" shows "NSDL • ₹350")
@@ -1071,10 +1204,10 @@ fun ExpensesScreen(
                                         }
                                     }
 
-                                    // Description + Account/App Wallet quick selector
+                                    // Row 2: Description + Prominent 52dp Circle Save/Add Button (never cramped or overlapping)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         OutlinedTextField(
@@ -1097,47 +1230,98 @@ fun ExpensesScreen(
                                                     }
                                                 }
                                             },
-                                            placeholder = { Text("Description / Merchant (Auto Capitalizes)") },
+                                            placeholder = { Text("Description / Merchant", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             leadingIcon = { Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = null, modifier = Modifier.size(18.dp)) },
                                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                                             singleLine = true,
                                             modifier = Modifier.weight(1f).testTag("quick_exp_description")
                                         )
-                                    }
-
-                                    // Quick Entry Member Tag selector (Wife / Husband / Self / Custom) when viewing All
-                                    if ((!isQuickAccessOnly || prefs.allowMemberSwitchInQuickExpenses) && prefs.activeFamilyMember == "All") {
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Surface(
+                                            onClick = { saveQuickEntry() },
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shadowElevation = 2.dp,
+                                            modifier = Modifier.size(52.dp).testTag("quick_exp_save_btn")
                                         ) {
-                                            item {
-                                                Text(
-                                                    "By:",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                            items(entryMemberOptions) { m ->
-                                                FilterChip(
-                                                    selected = quickMember.equals(m, ignoreCase = true),
-                                                    onClick = { quickMember = m },
-                                                    label = { Text(m, style = MaterialTheme.typography.labelSmall) }
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    Icons.Rounded.Check,
+                                                    contentDescription = "Save quick entry",
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(26.dp)
                                                 )
                                             }
                                         }
                                     }
 
-                                    if (!isQuickAccessOnly && accounts.isNotEmpty()) {
-                                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            items(accounts) { acc ->
-                                                FilterChip(
-                                                    selected = quickAccountId == acc.id,
-                                                    onClick = { quickAccountId = acc.id },
-                                                    leadingIcon = { BankLogoBadge(acc.bankCode, acc.bankName, size = 18.dp, ifscCode = acc.ifscCode) },
-                                                    label = { Text("${acc.bankCode} • ${acc.accountLabel}", style = MaterialTheme.typography.labelSmall) }
-                                                )
+                                    // Optional Extras (#Tags, Reimbursable Claim, Member, Account) tucked behind 1-tap toggle to prevent overlap
+                                    AnimatedVisibility(visible = showQuickExtras) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            if (quickIsExpense) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    OutlinedTextField(
+                                                        value = quickTags,
+                                                        onValueChange = { quickTags = it },
+                                                        placeholder = { Text("#Tag (e.g. #OfficeClaim)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                        singleLine = true,
+                                                        modifier = Modifier.weight(1f).testTag("quick_exp_tags")
+                                                    )
+                                                    FilterChip(
+                                                        selected = quickReimbursable,
+                                                        onClick = {
+                                                            quickReimbursable = !quickReimbursable
+                                                            if (quickReimbursable && quickTags.isBlank()) {
+                                                                quickTags = "#OfficeClaim"
+                                                            }
+                                                        },
+                                                        label = { Text("Claim", style = MaterialTheme.typography.labelSmall) },
+                                                        modifier = Modifier.testTag("quick_exp_reimbursable_chip")
+                                                    )
+                                                }
+                                            }
+
+                                            // Quick Entry Member Tag selector (Wife / Husband / Self / Custom) when viewing All
+                                            if ((!isQuickAccessOnly || prefs.allowMemberSwitchInQuickExpenses) && prefs.activeFamilyMember == "All") {
+                                                LazyRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    item {
+                                                        Text(
+                                                            "By:",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            fontWeight = FontWeight.SemiBold
+                                                        )
+                                                    }
+                                                    items(entryMemberOptions) { m ->
+                                                        FilterChip(
+                                                            selected = quickMember.equals(m, ignoreCase = true),
+                                                            onClick = { quickMember = m },
+                                                            label = { Text(m, style = MaterialTheme.typography.labelSmall) }
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            if (!isQuickAccessOnly && accounts.isNotEmpty()) {
+                                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                    items(accounts) { acc ->
+                                                        FilterChip(
+                                                            selected = quickAccountId == acc.id,
+                                                            onClick = { quickAccountId = acc.id },
+                                                            leadingIcon = { BankLogoBadge(acc.bankCode, acc.bankName, size = 18.dp, ifscCode = acc.ifscCode) },
+                                                            label = { Text("${acc.bankCode} • ${acc.accountLabel}", style = MaterialTheme.typography.labelSmall) }
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -1384,18 +1568,40 @@ fun ExpensesScreen(
                 }
 
                 ExpenseViewTab.BUDGETS -> {
-                    MonthlyBudgetSection(
-                        transactions = filteredTransactions,
-                        budgets = budgets,
-                        customCategories = customCategories,
-                        selectedYear = selectedYear,
-                        selectedMonth = selectedMonth,
-                        onStepMonth = { stepMonth(it) },
-                        masked = masked,
-                        onSaveBudget = { cat, lim -> viewModel.saveBudget(cat, lim) },
-                        onDeleteBudget = { viewModel.deleteBudget(it) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    val memberBreakdown = remember(rawTransactions, memberSpendLimits, entryMemberOptions, selectedYear, selectedMonth, prefs.activeProfile) {
+                        val profileFiltered = rawTransactions.filter {
+                            prefs.activeProfile == "All" || it.profileTag.equals(prefs.activeProfile, ignoreCase = true)
+                        }
+                        com.example.domain.HouseholdPlanningEngine.computeMemberSpendBreakdown(
+                            transactions = profileFiltered,
+                            limits = memberSpendLimits,
+                            familyMembers = entryMemberOptions,
+                            year = selectedYear,
+                            monthZeroBased = selectedMonth
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                            MemberSpendLimitsCard(
+                                breakdown = memberBreakdown,
+                                monthLabel = FinanceCalculators.formatMonthYear(selectedYear, selectedMonth + 1),
+                                masked = masked,
+                                onSetMemberLimit = { member, lim -> viewModel.saveMemberSpendLimit(member, lim) }
+                            )
+                        }
+                        MonthlyBudgetSection(
+                            transactions = filteredTransactions,
+                            budgets = budgets,
+                            customCategories = customCategories,
+                            selectedYear = selectedYear,
+                            selectedMonth = selectedMonth,
+                            onStepMonth = { stepMonth(it) },
+                            masked = masked,
+                            onSaveBudget = { cat, lim -> viewModel.saveBudget(cat, lim) },
+                            onDeleteBudget = { viewModel.deleteBudget(it) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 ExpenseViewTab.BILLS -> {
@@ -1419,6 +1625,28 @@ fun ExpensesScreen(
                         onSaveSubscription = { viewModel.saveSubscription(it) },
                         onDeleteSubscription = { viewModel.deleteSubscription(it) },
                         onLogPayment = { sub, accId -> viewModel.logSubscriptionPayment(sub, accId) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                ExpenseViewTab.UTILITIES -> {
+                    DailyUtilityTrackerSection(
+                        services = utilityServices,
+                        attendance = utilityAttendance,
+                        selectedYear = selectedYear,
+                        selectedMonthZeroBased = selectedMonth,
+                        masked = masked,
+                        onSaveService = { viewModel.saveUtilityService(it) },
+                        onDeleteService = { viewModel.deleteUtilityService(it) },
+                        onSetDayQuantity = { svcId, yr, mo, day, qty ->
+                            viewModel.setUtilityDayQuantity(svcId, yr, mo, day, qty)
+                        },
+                        onFillMonthDefault = { svc, yr, mo ->
+                            viewModel.fillUtilityMonthDefault(svc, yr, mo)
+                        },
+                        onLogBillAsExpense = { svc, label, bill ->
+                            viewModel.logUtilityMonthBillAsExpense(svc, label, bill)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1558,6 +1786,38 @@ fun ExpensesScreen(
     viewingReceipt?.let { (path, title) ->
         AttachmentViewerDialog(imagePath = path, title = title, onDismiss = { viewingReceipt = null })
     }
+
+    if (showManageCategoriesDialog) {
+        CustomCategoriesManagerDialog(
+            customConfigs = customCategoryConfigs,
+            onSaveCategory = { name, color, hidden, isCustom ->
+                viewModel.saveCustomCategoryConfig(name, color, hidden, isCustom)
+            },
+            onDeleteCategory = { viewModel.deleteCustomCategoryConfig(it) },
+            onDismiss = { showManageCategoriesDialog = false }
+        )
+    }
+
+    pendingQuickDuplicate?.let { (candidate, dups) ->
+        DuplicateExpenseGuardDialog(
+            matchingTransactions = dups,
+            amount = candidate.amount,
+            category = candidate.category,
+            masked = masked,
+            onLogAnyway = {
+                viewModel.saveTransaction(candidate, isEdit = false)
+                quickAmount = ""
+                quickDescription = ""
+                quickCategory = ""
+                quickTags = ""
+                quickReimbursable = false
+                quickCategoryManual = false
+                quickAutoCategorized = false
+                pendingQuickDuplicate = null
+            },
+            onDismiss = { pendingQuickDuplicate = null }
+        )
+    }
 }
 
 private data class YearlyMonthRow(
@@ -1581,24 +1841,46 @@ private fun DaySectionHeader(
         shape = RoundedCornerShape(10.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                IconButton(
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Surface(
                     onClick = onAddClick,
-                    modifier = Modifier.size(28.dp).clip(CircleShape).background(accentColor.copy(alpha = 0.14f))
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f)),
+                    modifier = Modifier.size(38.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = "Add $title", tint = accentColor, modifier = Modifier.size(16.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = "Add $title",
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
+            Spacer(Modifier.width(12.dp))
             Text(
                 text = total,
                 style = MaterialTheme.typography.titleSmall.merge(TabularNumberStyle),
                 fontWeight = FontWeight.Bold,
-                color = accentColor
+                color = accentColor,
+                maxLines = 1
             )
         }
     }

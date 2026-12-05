@@ -400,5 +400,116 @@ interface DocumentVaultDao {
     suspend fun deleteAll()
 }
 
+@Dao
+interface UtilityServiceDao {
+    @Query("SELECT * FROM utility_services ORDER BY isActive DESC, name ASC")
+    fun observeAll(): Flow<List<UtilityServiceEntity>>
 
+    @Query("SELECT * FROM utility_services")
+    suspend fun getAllOnce(): List<UtilityServiceEntity>
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: UtilityServiceEntity): Long
+
+    @Query("DELETE FROM utility_services WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM utility_services")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface UtilityAttendanceDao {
+    @Query("SELECT * FROM utility_attendance ORDER BY dateKey DESC")
+    fun observeAll(): Flow<List<UtilityAttendanceEntity>>
+
+    @Query("SELECT * FROM utility_attendance")
+    suspend fun getAllOnce(): List<UtilityAttendanceEntity>
+
+    @Query("SELECT * FROM utility_attendance WHERE serviceId = :serviceId AND dateKey = :dateKey LIMIT 1")
+    suspend fun findEntry(serviceId: Long, dateKey: String): UtilityAttendanceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: UtilityAttendanceEntity): Long
+
+    @Query("DELETE FROM utility_attendance WHERE serviceId = :serviceId")
+    suspend fun deleteForService(serviceId: Long)
+
+    @Query("DELETE FROM utility_attendance WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM utility_attendance")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface SinkingFundDao {
+    @Query("SELECT * FROM sinking_funds ORDER BY targetMonthYear ASC, id DESC")
+    fun observeAll(): Flow<List<SinkingFundEntity>>
+
+    @Query("SELECT * FROM sinking_funds")
+    suspend fun getAllOnce(): List<SinkingFundEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: SinkingFundEntity): Long
+
+    @Query("DELETE FROM sinking_funds WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM sinking_funds")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface MemberSpendLimitDao {
+    @Query("SELECT * FROM member_spend_limits ORDER BY memberName ASC")
+    fun observeAll(): Flow<List<MemberSpendLimitEntity>>
+
+    @Query("SELECT * FROM member_spend_limits")
+    suspend fun getAllOnce(): List<MemberSpendLimitEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: MemberSpendLimitEntity)
+
+    @Query("DELETE FROM member_spend_limits WHERE memberName = :memberName")
+    suspend fun deleteByMember(memberName: String)
+
+    @Query("DELETE FROM member_spend_limits")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface CustomCategoryDao {
+    @Query("SELECT * FROM custom_categories ORDER BY sortOrder ASC, name ASC")
+    fun observeAll(): Flow<List<CustomCategoryEntity>>
+
+    @Query("SELECT * FROM custom_categories")
+    suspend fun getAllOnce(): List<CustomCategoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: CustomCategoryEntity)
+
+    @Query("DELETE FROM custom_categories WHERE name = :name")
+    suspend fun deleteByName(name: String)
+
+    @Query("DELETE FROM custom_categories")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface BankLockerDao {
+    @Query("SELECT * FROM bank_lockers ORDER BY bankName ASC, id DESC")
+    fun observeAll(): Flow<List<BankLockerEntity>>
+
+    @Query("SELECT * FROM bank_lockers")
+    suspend fun getAllOnce(): List<BankLockerEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: BankLockerEntity): Long
+
+    @Query("DELETE FROM bank_lockers WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM bank_lockers")
+    suspend fun deleteAll()
+}

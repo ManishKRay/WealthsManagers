@@ -1029,8 +1029,9 @@ internal fun AddEditTransactionDialog(
 ) {
     val scope = rememberCoroutineScope()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
-    val customCategories = remember(prefs.customCategoriesCsv) {
-        CategoryCatalog.parseCustomCategories(prefs.customCategoriesCsv)
+    val visibleExpenseCategories by viewModel.visibleExpenseCategories.collectAsStateWithLifecycle()
+    val customCategories = remember(prefs.customCategoriesCsv, visibleExpenseCategories) {
+        (CategoryCatalog.parseCustomCategories(prefs.customCategoriesCsv) + visibleExpenseCategories).distinct()
     }
     var type by remember { mutableStateOf(existing?.type ?: "EXPENSE") }
     var amountText by remember { mutableStateOf(existing?.amount?.toString() ?: "") }
@@ -1043,6 +1044,9 @@ internal fun AddEditTransactionDialog(
     var receiptPath by remember { mutableStateOf(existing?.receiptPath) }
     var profileTag by remember { mutableStateOf(existing?.profileTag ?: defaultProfile) }
     var familyMember by remember { mutableStateOf(existing?.familyMember ?: defaultMember) }
+    var tagsText by remember { mutableStateOf(existing?.tags ?: "") }
+    var reimbursementStatus by remember { mutableStateOf(existing?.reimbursementStatus ?: "NONE") }
+    var pendingDuplicateTx by remember { mutableStateOf<Pair<TransactionEntity, List<TransactionEntity>>?>(null) }
     var showCategorySheet by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -1094,7 +1098,7 @@ internal fun AddEditTransactionDialog(
         }
     }
 
-    val categories = if (type == "INCOME") FinanceCalculators.incomeCategories else FinanceCalculators.expenseCategories
+    val categories = if (type == "INCOME") FinanceCalculators.incomeCategories else visibleExpenseCategories
 
     val txTypes = listOf("EXPENSE", "INCOME", "TRANSFER")
     val txLabels = listOf("Expense", "Income", "Transfer")
@@ -1111,22 +1115,37 @@ internal fun AddEditTransactionDialog(
                 viewModel.showMessage("Enter a valid amount.")
                 return@FullBoxThemedDialog
             }
-            viewModel.saveTransaction(
-                TransactionEntity(
-                    id = existing?.id ?: 0,
-                    type = type,
-                    amount = amt,
-                    category = if (type == "TRANSFER") "Transfer" else category,
-                    merchantOrNote = merchant.ifBlank { category },
-                    dateMillis = existing?.dateMillis ?: System.currentTimeMillis(),
-                    accountId = accountId,
-                    toAccountId = if (type == "TRANSFER") toAccountId else 0L,
-                    receiptPath = receiptPath,
-                    profileTag = profileTag,
-                    familyMember = familyMember
-                ),
-                isEdit = existing != null
+            val resolvedCat = if (type == "TRANSFER") "Transfer" else category
+            val nowTs = existing?.dateMillis ?: System.currentTimeMillis()
+            val candidate = TransactionEntity(
+                id = existing?.id ?: 0,
+                type = type,
+                amount = amt,
+                category = resolvedCat,
+                merchantOrNote = merchant.ifBlank { resolvedCat },
+                dateMillis = nowTs,
+                accountId = accountId,
+                toAccountId = if (type == "TRANSFER") toAccountId else 0L,
+                receiptPath = receiptPath,
+                profileTag = profileTag,
+                familyMember = familyMember,
+                tripName = existing?.tripName ?: "",
+                tags = com.example.domain.HouseholdPlanningEngine.normalizeTagsInput(tagsText),
+                reimbursementStatus = if (type == "EXPENSE") reimbursementStatus else "NONE"
             )
+            if (existing == null && type == "EXPENSE") {
+                val dups = com.example.domain.HouseholdPlanningEngine.findPotentialDuplicates(
+                    transactions = pastTransactions,
+                    amount = amt,
+                    category = resolvedCat,
+                    dateMillis = nowTs
+                )
+                if (dups.isNotEmpty()) {
+                    pendingDuplicateTx = candidate to dups
+                    return@FullBoxThemedDialog
+                }
+            }
+            viewModel.saveTransaction(candidate, isEdit = existing != null)
             onDismiss()
         },
         deleteLabel = if (existing != null) "Delete" else null,
@@ -1357,6 +1376,25 @@ internal fun AddEditTransactionDialog(
             Text(if (receiptPath == null) "Attach Receipt Screenshot (Compressed)" else "Receipt Attached ✓ (Replace)")
         }
 
+        if (type == "EXPENSE") {
+            OutlinedTextField(
+                value = tagsText,
+                onValueChange = { tagsText = it },
+                label = { Text("#Tags (e.g. #OfficeClaim #MedicalClaim #GoaTrip)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("tx_tags_input")
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("NONE" to "Regular", "PENDING" to "Reimbursable (Pending)", "REIMBURSED" to "Reimbursed").forEach { (code, lbl) ->
+                    FilterChip(
+                        selected = reimbursementStatus == code,
+                        onClick = { reimbursementStatus = code },
+                        label = { Text(lbl, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+        }
+
         Text("Profile", style = MaterialTheme.typography.labelLarge)
         val profileOpts = listOf("Personal", "Family", "Official")
         CleanTabStrip(
@@ -1393,6 +1431,21 @@ internal fun AddEditTransactionDialog(
             },
             onAddCustomCategory = { viewModel.addCustomCategory(it) },
             onDismiss = { showCategorySheet = false }
+        )
+    }
+
+    pendingDuplicateTx?.let { (candidate, dups) ->
+        DuplicateExpenseGuardDialog(
+            matchingTransactions = dups,
+            amount = candidate.amount,
+            category = candidate.category,
+            masked = prefs.isPrivacyMasked,
+            onLogAnyway = {
+                viewModel.saveTransaction(candidate, isEdit = false)
+                pendingDuplicateTx = null
+                onDismiss()
+            },
+            onDismiss = { pendingDuplicateTx = null }
         )
     }
 }

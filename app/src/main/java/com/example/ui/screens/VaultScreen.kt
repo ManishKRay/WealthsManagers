@@ -65,6 +65,7 @@ fun VaultScreen(
     val capitalGainsDividends by viewModel.capitalGainsDividends.collectAsStateWithLifecycle()
     val maintenanceLogs by viewModel.maintenanceLogs.collectAsStateWithLifecycle()
     val documentVaultItems by viewModel.documentVaultItems.collectAsStateWithLifecycle()
+    val sinkingFunds by viewModel.sinkingFunds.collectAsStateWithLifecycle()
     val masked = prefs.isPrivacyMasked
 
     val exportCaTaxPdfLauncher = rememberLauncherForActivityResult(
@@ -267,6 +268,17 @@ fun VaultScreen(
             }
 
             VaultTab.SIP_FIRE_CALC -> {
+                item {
+                    SinkingFundsSection(
+                        funds = sinkingFunds,
+                        masked = masked,
+                        onSaveFund = { viewModel.saveSinkingFund(it) },
+                        onDepositFund = { fund, amt, alsoExp ->
+                            viewModel.depositToSinkingFund(fund, amt, alsoExp)
+                        },
+                        onDeleteFund = { viewModel.deleteSinkingFund(it) }
+                    )
+                }
                 item {
                     LifeGoalsCorpusPlannerCard(
                         masked = masked,
