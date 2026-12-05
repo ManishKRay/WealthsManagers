@@ -48,6 +48,7 @@ import java.util.concurrent.TimeUnit
 private enum class WealthSection(val label: String) {
     OVERVIEW("Overview & Goals"),
     BANKS("Banks & Wallets"),
+    PROPERTY("Property"),
     LOCKERS("Bank Lockers"),
     FD_BONDS("FD, RD & Govt PF"),
     STOCKS_MF("Stocks, MF & NPS"),
@@ -74,6 +75,7 @@ fun WealthScreen(
     val netWorthSnapshots by viewModel.netWorthSnapshots.collectAsStateWithLifecycle()
     val capitalGainsDividends by viewModel.capitalGainsDividends.collectAsStateWithLifecycle()
     val bankLockers by viewModel.bankLockers.collectAsStateWithLifecycle()
+    val properties by viewModel.properties.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncingLivePrices.collectAsStateWithLifecycle()
 
     val masked = prefs.isPrivacyMasked
@@ -123,14 +125,15 @@ fun WealthScreen(
         if (uri != null) viewModel.exportWealthDossierPdf(uri, maskSensitive = pendingDossierMasked)
     }
 
-    val wealthAudit = remember(bankAccounts, investments, cryptoHoldings, loans, lendingEntries, insurancePolicies) {
+    val wealthAudit = remember(bankAccounts, investments, cryptoHoldings, loans, lendingEntries, insurancePolicies, properties) {
         FinanceCalculators.computeWealthAuditSummary(
             bankAccounts = bankAccounts,
             investments = investments,
             cryptoHoldings = cryptoHoldings,
             loans = loans,
             lendingEntries = lendingEntries,
-            insurancePolicies = insurancePolicies
+            insurancePolicies = insurancePolicies,
+            properties = properties
         )
     }
 
@@ -252,8 +255,28 @@ fun WealthScreen(
                     onTopUpGoal = { toppingUpGoal = it },
                     lockersCount = bankLockers.size,
                     lockersAnnualRent = bankLockers.sumOf { it.annualRent },
-                    onOpenLockers = { section = WealthSection.LOCKERS }
+                    onOpenLockers = { section = WealthSection.LOCKERS },
+                    propertiesCount = properties.size,
+                    propertiesTotalValue = properties.sumOf { if (it.currentMarketValue > 0.0) it.currentMarketValue else it.purchasePrice },
+                    propertiesMonthlyRent = properties.sumOf { it.monthlyRentIncome },
+                    onOpenProperties = { section = WealthSection.PROPERTY }
                 )
+            }
+
+            WealthSection.PROPERTY -> {
+                item {
+                    PropertyPortfolioSection(
+                        properties = properties,
+                        masked = masked,
+                        onSaveProperty = { viewModel.saveProperty(it) },
+                        onDeleteProperty = { viewModel.deleteProperty(it) },
+                        onLogRentIncome = { viewModel.logPropertyRentIncome(it) },
+                        onLogTaxExpense = { viewModel.logPropertyTaxExpense(it) },
+                        onCompressAttachment = { uri, prefix -> viewModel.compressAttachment(uri, prefix) },
+                        onViewAttachment = { path, title -> viewingLockerPhoto = path to title },
+                        onConfirmSensitiveAction = onConfirmSensitiveAction
+                    )
+                }
             }
 
             WealthSection.LOCKERS -> {

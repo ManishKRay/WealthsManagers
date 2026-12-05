@@ -441,3 +441,33 @@ data class BankLockerEntity(
     val attachmentPath: String? = null,
     val notes: String = ""
 )
+
+/**
+ * Real Estate & Property Registry in Wealth (Flat, House, Plot/Land, Commercial, Agricultural, Ancestral).
+ */
+@Entity(tableName = "properties")
+data class PropertyEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val propertyType: String = "RESIDENTIAL_FLAT", // RESIDENTIAL_FLAT, INDEPENDENT_HOUSE, PLOT_LAND, COMMERCIAL, AGRICULTURAL, ANCESTRAL
+    val ownershipStatus: String = "SELF_OCCUPIED", // SELF_OCCUPIED, RENTED_OUT, VACANT, UNDER_CONSTRUCTION
+    val locationAddress: String = "",
+    val areaValue: Double = 0.0,
+    val areaUnit: String = "Sq.Ft", // Sq.Ft, Sq.Yd, Sq.M, Acre, Bigha, Guntha
+    val purchasePrice: Double = 0.0,
+    val currentMarketValue: Double = 0.0,
+    val purchaseDateMillis: Long = 0L,
+    val monthlyRentIncome: Double = 0.0,
+    val tenantName: String = "",
+    val securityDepositHeld: Double = 0.0,
+    val monthlyMaintenance: Double = 0.0,
+    val annualPropertyTax: Double = 0.0,
+    val nextTaxDueMillis: Long = 0L,
+    val registryNumber: String = "",
+    val owners: String = "Self",
+    val nomineeName: String = "",
+    val nomineeRelation: String = "",
+    val attachmentPath: String? = null,
+    val notes: String = ""
+)
+

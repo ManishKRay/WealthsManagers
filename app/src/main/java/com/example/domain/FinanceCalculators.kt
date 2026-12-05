@@ -9,6 +9,7 @@ import com.example.data.local.InsurancePolicyEntity
 import com.example.data.local.InvestmentEntity
 import com.example.data.local.LendingEntryEntity
 import com.example.data.local.LoanEntity
+import com.example.data.local.PropertyEntity
 import com.example.data.local.SalaryEntryEntity
 import com.example.data.local.TransactionEntity
 import java.text.SimpleDateFormat
@@ -751,7 +752,8 @@ object FinanceCalculators {
         cryptoHoldings: List<CryptoHoldingEntity>,
         loans: List<LoanEntity>,
         lendingEntries: List<LendingEntryEntity>,
-        insurancePolicies: List<InsurancePolicyEntity>
+        insurancePolicies: List<InsurancePolicyEntity>,
+        properties: List<PropertyEntity> = emptyList()
     ): WealthAuditSummary {
         val cashAndBanks = bankAccounts
             .filter { it.accountType != "CREDIT_CARD" }
@@ -773,6 +775,10 @@ object FinanceCalculators {
                 inv.assetClass == "REAL_ESTATE" -> realEstate += v
                 else -> debtAndGovt += v
             }
+        }
+        properties.forEach { prop ->
+            val v = (if (prop.currentMarketValue > 0.0) prop.currentMarketValue else prop.purchasePrice).coerceAtLeast(0.0)
+            realEstate += v
         }
 
         val crypto = cryptoHoldings.sumOf { h ->
@@ -822,6 +828,13 @@ object FinanceCalculators {
             totalTrackable++
             if (p.nomineeName.isBlank()) {
                 missing.add(NomineeAuditItem("Insurance", "${p.insurerName} • ${p.planName}", "Policy #${p.policyNumber}", p.sumAssured))
+            }
+        }
+        properties.forEach { prop ->
+            totalTrackable++
+            if (prop.nomineeName.isBlank()) {
+                val v = (if (prop.currentMarketValue > 0.0) prop.currentMarketValue else prop.purchasePrice).coerceAtLeast(0.0)
+                missing.add(NomineeAuditItem("Property", prop.name, prop.locationAddress.ifBlank { prop.propertyType.replace('_', ' ') }, v))
             }
         }
 

@@ -33,9 +33,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SinkingFundEntity::class,
         MemberSpendLimitEntity::class,
         CustomCategoryEntity::class,
-        BankLockerEntity::class
+        BankLockerEntity::class,
+        PropertyEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -64,6 +65,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun memberSpendLimitDao(): MemberSpendLimitDao
     abstract fun customCategoryDao(): CustomCategoryDao
     abstract fun bankLockerDao(): BankLockerDao
+    abstract fun propertyDao(): PropertyDao
 
     companion object {
         @Volatile
@@ -376,6 +378,39 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS properties (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        propertyType TEXT NOT NULL DEFAULT 'RESIDENTIAL_FLAT',
+                        ownershipStatus TEXT NOT NULL DEFAULT 'SELF_OCCUPIED',
+                        locationAddress TEXT NOT NULL DEFAULT '',
+                        areaValue REAL NOT NULL DEFAULT 0.0,
+                        areaUnit TEXT NOT NULL DEFAULT 'Sq.Ft',
+                        purchasePrice REAL NOT NULL DEFAULT 0.0,
+                        currentMarketValue REAL NOT NULL DEFAULT 0.0,
+                        purchaseDateMillis INTEGER NOT NULL DEFAULT 0,
+                        monthlyRentIncome REAL NOT NULL DEFAULT 0.0,
+                        tenantName TEXT NOT NULL DEFAULT '',
+                        securityDepositHeld REAL NOT NULL DEFAULT 0.0,
+                        monthlyMaintenance REAL NOT NULL DEFAULT 0.0,
+                        annualPropertyTax REAL NOT NULL DEFAULT 0.0,
+                        nextTaxDueMillis INTEGER NOT NULL DEFAULT 0,
+                        registryNumber TEXT NOT NULL DEFAULT '',
+                        owners TEXT NOT NULL DEFAULT 'Self',
+                        nomineeName TEXT NOT NULL DEFAULT '',
+                        nomineeRelation TEXT NOT NULL DEFAULT '',
+                        attachmentPath TEXT,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -384,7 +419,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "dhanvault.db"
                 ).addMigrations(
                     MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
-                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9
+                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10
                 )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()

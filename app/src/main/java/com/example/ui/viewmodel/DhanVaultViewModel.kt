@@ -19,6 +19,10 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 class DhanVaultViewModel(application: Application) : AndroidViewModel(application) {
     private val db = AppDatabase.getInstance(application)
@@ -131,6 +135,9 @@ class DhanVaultViewModel(application: Application) : AndroidViewModel(applicatio
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val bankLockers: StateFlow<List<BankLockerEntity>> = db.bankLockerDao().observeAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val properties: StateFlow<List<PropertyEntity>> = db.propertyDao().observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val visibleExpenseCategories: StateFlow<List<String>> = combine(
@@ -2276,5 +2283,69 @@ class DhanVaultViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteBankLocker(id: Long) = viewModelScope.launch {
         db.bankLockerDao().deleteById(id)
         showMessage("Bank locker removed.")
+    }
+
+    // --- Real Estate Properties (Wealth) ---
+    fun saveProperty(property: PropertyEntity) = viewModelScope.launch {
+        db.propertyDao().upsert(property)
+        showMessage("${property.name} saved to Property Portfolio.")
+    }
+
+    fun deleteProperty(id: Long) = viewModelScope.launch {
+        db.propertyDao().deleteById(id)
+        showMessage("Property removed.")
+    }
+
+    fun logPropertyRentIncome(property: PropertyEntity) = viewModelScope.launch {
+        if (property.monthlyRentIncome <= 0.0) {
+            showMessage("Set monthly rent amount on this property first.")
+            return@launch
+        }
+        val monthLabel = SimpleDateFormat("MMM yyyy", Locale.US).format(Date())
+        db.transactionDao().upsert(
+            TransactionEntity(
+                type = "INCOME",
+                amount = property.monthlyRentIncome,
+                category = "Rental income",
+                merchantOrNote = buildString {
+                    append("${property.name} Rent ($monthLabel)")
+                    if (property.tenantName.isNotBlank()) append(" • ${property.tenantName}")
+                },
+                dateMillis = System.currentTimeMillis(),
+                profileTag = preferences.value.activeProfile.takeIf { it != "All" } ?: "Personal",
+                familyMember = preferences.value.activeFamilyMember.takeIf { it != "All" } ?: "Self",
+                tags = "#PropertyRent"
+            )
+        )
+        refreshExpenseWidget()
+        showMessage("Logged ${FinanceCalculators.formatCompactInr(property.monthlyRentIncome)} rental income for ${property.name}.")
+    }
+
+    fun logPropertyTaxExpense(property: PropertyEntity) = viewModelScope.launch {
+        if (property.annualPropertyTax <= 0.0) {
+            showMessage("Set annual property tax amount on this property first.")
+            return@launch
+        }
+        val yearLabel = SimpleDateFormat("yyyy", Locale.US).format(Date())
+        db.transactionDao().upsert(
+            TransactionEntity(
+                type = "EXPENSE",
+                amount = property.annualPropertyTax,
+                category = "Taxes",
+                merchantOrNote = "${property.name} Property Tax ($yearLabel)",
+                dateMillis = System.currentTimeMillis(),
+                profileTag = preferences.value.activeProfile.takeIf { it != "All" } ?: "Personal",
+                familyMember = preferences.value.activeFamilyMember.takeIf { it != "All" } ?: "Self",
+                tags = "#PropertyTax"
+            )
+        )
+        // Advance next tax due date by 1 year automatically
+        val cal = Calendar.getInstance().apply {
+            timeInMillis = if (property.nextTaxDueMillis > 0L) property.nextTaxDueMillis else System.currentTimeMillis()
+            add(Calendar.YEAR, 1)
+        }
+        db.propertyDao().upsert(property.copy(nextTaxDueMillis = cal.timeInMillis))
+        refreshExpenseWidget()
+        showMessage("Logged property tax & rolled next due date forward by 1 year.")
     }
 }

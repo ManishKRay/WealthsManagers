@@ -655,6 +655,36 @@ object VaultCryptoManager {
                 })
             }
             root.put("bankLockers", lockerArr)
+
+            // Real Estate Properties
+            val propArr = JSONArray()
+            db.propertyDao().getAllOnce().forEach { p ->
+                propArr.put(JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("propertyType", p.propertyType)
+                    put("ownershipStatus", p.ownershipStatus)
+                    put("locationAddress", p.locationAddress)
+                    put("areaValue", p.areaValue)
+                    put("areaUnit", p.areaUnit)
+                    put("purchasePrice", p.purchasePrice)
+                    put("currentMarketValue", p.currentMarketValue)
+                    put("purchaseDateMillis", p.purchaseDateMillis)
+                    put("monthlyRentIncome", p.monthlyRentIncome)
+                    put("tenantName", p.tenantName)
+                    put("securityDepositHeld", p.securityDepositHeld)
+                    put("monthlyMaintenance", p.monthlyMaintenance)
+                    put("annualPropertyTax", p.annualPropertyTax)
+                    put("nextTaxDueMillis", p.nextTaxDueMillis)
+                    put("registryNumber", p.registryNumber)
+                    put("owners", p.owners)
+                    put("nomineeName", p.nomineeName)
+                    put("nomineeRelation", p.nomineeRelation)
+                    put("attachmentKey", embedAttachment(p.attachmentPath) ?: JSONObject.NULL)
+                    put("notes", p.notes)
+                })
+            }
+            root.put("properties", propArr)
             root.put("attachments", attachmentMap)
 
             encryptAes256Gcm(root.toString().toByteArray(Charsets.UTF_8), password)
@@ -744,6 +774,7 @@ object VaultCryptoManager {
         db.memberSpendLimitDao().deleteAll()
         db.customCategoryDao().deleteAll()
         db.bankLockerDao().deleteAll()
+        db.propertyDao().deleteAll()
 
         var restoredRecords = 0
 
@@ -1306,6 +1337,39 @@ object VaultCryptoManager {
                         nomineeRelation = o.optString("nomineeRelation", ""),
                         contentsSummary = o.optString("contentsSummary", ""),
                         lastVisitedMillis = o.optLong("lastVisitedMillis", 0L),
+                        attachmentPath = restoreAttachment(o.optString("attachmentKey", "").takeIf { it.isNotBlank() && it != "null" }),
+                        notes = o.optString("notes", "")
+                    )
+                )
+                restoredRecords++
+            }
+        }
+
+        root.optJSONArray("properties")?.let { arr ->
+            for (idx in 0 until arr.length()) {
+                val o = arr.getJSONObject(idx)
+                db.propertyDao().upsert(
+                    PropertyEntity(
+                        id = o.optLong("id", 0),
+                        name = o.optString("name", "Property"),
+                        propertyType = o.optString("propertyType", "RESIDENTIAL_FLAT"),
+                        ownershipStatus = o.optString("ownershipStatus", "SELF_OCCUPIED"),
+                        locationAddress = o.optString("locationAddress", ""),
+                        areaValue = o.optDouble("areaValue", 0.0),
+                        areaUnit = o.optString("areaUnit", "Sq.Ft"),
+                        purchasePrice = o.optDouble("purchasePrice", 0.0),
+                        currentMarketValue = o.optDouble("currentMarketValue", 0.0),
+                        purchaseDateMillis = o.optLong("purchaseDateMillis", 0L),
+                        monthlyRentIncome = o.optDouble("monthlyRentIncome", 0.0),
+                        tenantName = o.optString("tenantName", ""),
+                        securityDepositHeld = o.optDouble("securityDepositHeld", 0.0),
+                        monthlyMaintenance = o.optDouble("monthlyMaintenance", 0.0),
+                        annualPropertyTax = o.optDouble("annualPropertyTax", 0.0),
+                        nextTaxDueMillis = o.optLong("nextTaxDueMillis", 0L),
+                        registryNumber = o.optString("registryNumber", ""),
+                        owners = o.optString("owners", "Self"),
+                        nomineeName = o.optString("nomineeName", ""),
+                        nomineeRelation = o.optString("nomineeRelation", ""),
                         attachmentPath = restoreAttachment(o.optString("attachmentKey", "").takeIf { it.isNotBlank() && it != "null" }),
                         notes = o.optString("notes", "")
                     )

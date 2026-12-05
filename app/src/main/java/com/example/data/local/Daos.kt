@@ -513,3 +513,22 @@ interface BankLockerDao {
     @Query("DELETE FROM bank_lockers")
     suspend fun deleteAll()
 }
+
+@Dao
+interface PropertyDao {
+    @Query("SELECT * FROM properties ORDER BY currentMarketValue DESC, id DESC")
+    fun observeAll(): Flow<List<PropertyEntity>>
+
+    @Query("SELECT * FROM properties")
+    suspend fun getAllOnce(): List<PropertyEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(item: PropertyEntity): Long
+
+    @Query("DELETE FROM properties WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM properties")
+    suspend fun deleteAll()
+}
+

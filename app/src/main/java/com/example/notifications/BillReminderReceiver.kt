@@ -125,6 +125,9 @@ object OfflineReminderScheduler {
         val dueLockers = db.bankLockerDao().getAllOnce().filter {
             it.nextRentDueMillis in now..(now + TimeUnit.DAYS.toMillis(7))
         }
+        val duePropertyTaxes = db.propertyDao().getAllOnce().filter {
+            it.nextTaxDueMillis in now..(now + TimeUnit.DAYS.toMillis(7))
+        }
 
         val lines = buildList {
             events.forEach { ev ->
@@ -144,6 +147,11 @@ object OfflineReminderScheduler {
                 val d = TimeUnit.MILLISECONDS.toDays((locker.nextRentDueMillis - now).coerceAtLeast(0L))
                 val dayLabel = if (d <= 0L) "Today" else "in ${d}d"
                 add("• ${locker.bankName} Locker Rent ($dayLabel) — ${FinanceCalculators.formatCompactInr(locker.annualRent)}")
+            }
+            duePropertyTaxes.forEach { prop ->
+                val d = TimeUnit.MILLISECONDS.toDays((prop.nextTaxDueMillis - now).coerceAtLeast(0L))
+                val dayLabel = if (d <= 0L) "Today" else "in ${d}d"
+                add("• ${prop.name} Property Tax ($dayLabel) — ${FinanceCalculators.formatCompactInr(prop.annualPropertyTax)}")
             }
         }
 

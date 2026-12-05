@@ -60,7 +60,11 @@ fun LazyListScope.wealthOverviewAndGoalsItems(
     onTopUpGoal: (FinancialGoalEntity) -> Unit,
     lockersCount: Int = 0,
     lockersAnnualRent: Double = 0.0,
-    onOpenLockers: () -> Unit = {}
+    onOpenLockers: () -> Unit = {},
+    propertiesCount: Int = 0,
+    propertiesTotalValue: Double = 0.0,
+    propertiesMonthlyRent: Double = 0.0,
+    onOpenProperties: () -> Unit = {}
 ) {
     // 1. Net Worth & Asset Allocation Card
     item(key = "wealth_allocation_hero") {
@@ -134,6 +138,75 @@ fun LazyListScope.wealthOverviewAndGoalsItems(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+
+    // 1.05 Real Estate & Property Quick-Access Card
+    item(key = "wealth_property_shortcut") {
+        Card(
+            onClick = onOpenProperties,
+            modifier = Modifier.fillMaxWidth().testTag("wealth_overview_property_card"),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = GainGreen.copy(alpha = 0.16f),
+                        modifier = Modifier.size(42.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Rounded.HomeWork,
+                                contentDescription = "Property Portfolio",
+                                tint = GainGreen,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Column {
+                        Text(
+                            text = "Real Estate & Property",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (propertiesCount == 0) {
+                                "Flats, Houses, Plots, Commercial, Rent & Tax Due"
+                            } else {
+                                buildString {
+                                    append("$propertiesCount property(s) • ${FinanceCalculators.compactInr(propertiesTotalValue, masked)}")
+                                    if (propertiesMonthlyRent > 0.0) {
+                                        append(" • Rent ${FinanceCalculators.compactInr(propertiesMonthlyRent, masked)}/mo")
+                                    }
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                FilledTonalButton(
+                    onClick = onOpenProperties,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(if (propertiesCount == 0) "+ Add" else "Open", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

@@ -61,7 +61,7 @@ private enum class MainTab(
 ) {
     LEDGER(R.string.tab_ledger, "All Balances, Net Worth & Analytics", Icons.Rounded.Home, Icons.Outlined.Home),
     EXPENSES(R.string.tab_expenses, "Daily, Monthly, Budgets & Bills", Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
-    WEALTH(R.string.tab_wealth, "Overview, Banks, Lockers, PF & Loans", Icons.Rounded.AccountBalance, Icons.Outlined.AccountBalance),
+    WEALTH(R.string.tab_wealth, "Banks, Property, Lockers, PF & Loans", Icons.Rounded.AccountBalance, Icons.Outlined.AccountBalance),
     SALARY(R.string.tab_salary, "Self & Family Salary, DA & Misc", Icons.Rounded.Payments, Icons.Outlined.Payments),
     VAULT(R.string.tab_vault, "Insurance, Tax, SIP/FIRE, RD & EMI", Icons.Rounded.Widgets, Icons.Outlined.Widgets),
     SETTINGS(R.string.tab_settings, "Currency, Themes & Drive Backup", Icons.Rounded.Tune, Icons.Outlined.Tune)
